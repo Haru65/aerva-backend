@@ -1,4 +1,5 @@
 const pool = require("../controller/db_connection");
+const { getPayloadSsid } = require("../services/payloadNetwork");
 
 
 const retrivelLatestData = async (deviceMac = null, tenantId = null) => {
@@ -23,6 +24,7 @@ const retrivelLatestData = async (deviceMac = null, tenantId = null) => {
     return {
             id: row.id,
             device_mac: row.device_mac,
+            ssid: getPayloadSsid(row.raw_payload),
             device_time: row.device_time,
             received_at: row.received_at,
 

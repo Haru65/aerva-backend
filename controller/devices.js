@@ -1,5 +1,6 @@
 const pool = require("../controller/db_connection");
 const { assertRegisteredActiveDevice } = require("./deviceRegistry");
+const { getPayloadSsid } = require("../services/payloadNetwork");
 
 const DEFAULT_SPARK = [10, 9, 11, 8, 10, 9, 11, 10];
 const ONLINE_WINDOW_MS = 60 * 1000;
@@ -37,6 +38,7 @@ function rowToDevice(row) {
         id: row.device_mac,
         mac: row.device_mac,
         name: row.name || fallbackDeviceName(row.device_mac),
+        ssid: getPayloadSsid(row.raw_payload) || getMetadataSsid(row.metadata),
         room: row.room || "other",
         sn: row.serial_number || "",
         is_pinned: row.is_pinned === true,
@@ -55,6 +57,18 @@ function rowToDevice(row) {
     };
 }
 
+function getMetadataSsid(metadata) {
+    if (!metadata || typeof metadata !== "object") return null;
+    const candidates = [
+        metadata.ssid,
+        metadata.wifiSsid,
+        metadata.wifi_ssid,
+        metadata.network?.ssid
+    ];
+    const ssid = candidates.find(value => typeof value === "string" && value.trim());
+    return ssid?.trim() || null;
+}
+
 const listDeviceMetadata = async (tenantId) => {
     if (!tenantId) return [];
 
@@ -66,6 +80,7 @@ const listDeviceMetadata = async (tenantId) => {
                 temperature,
                 humidity,
                 battery,
+                raw_payload,
                 received_at AS last_seen,
                 device_time
             FROM mqtt_payload
@@ -85,6 +100,7 @@ const listDeviceMetadata = async (tenantId) => {
             latest_payload.temperature,
             latest_payload.humidity,
             latest_payload.battery,
+            latest_payload.raw_payload,
             latest_payload.last_seen,
             latest_payload.device_time
         FROM devices d

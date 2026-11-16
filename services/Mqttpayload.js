@@ -4,6 +4,7 @@ const  savePayload  = require('./messageStore');
 const { emitDeviceUpdate, emitDashboardUpdate } = require("./socket_service");
 const mqttSubscriptionEvents = require('./mqttSubscriptionEvents');
 const { evaluateAlertRulesForReading } = require('./alert_service');
+const { getPayloadSsid } = require('./payloadNetwork');
 
 const client = mqtt.connect(mqttAgent.url, mqttAgent.options);
 let subscribedTopics = new Set();
@@ -62,6 +63,7 @@ mqttSubscriptionEvents.on('devices:changed', () => {
 const formatDashboardLatest = (row) => ({
     id: row.id,
     device_mac: row.device_mac,
+    ssid: getPayloadSsid(row.raw_payload),
     device_time: row.device_time,
     received_at: row.received_at,
     readings: {
