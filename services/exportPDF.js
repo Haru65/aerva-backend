@@ -19,13 +19,13 @@ const exportPDF = async (deviceMac, period, tenantId) => {
         const reportsDir = path.join(process.cwd(), "reports");
         await fs.promises.mkdir(reportsDir, { recursive: true });
         const label = periodLabel(period);
-        const pdfPath = path.join(reportsDir, `Aerva_Report_${deviceMac}_${label}.pdf`);
+        const pdfPath = path.join(reportsDir, `Aerva_Report_${deviceMac || "all"}_${label}.pdf`);
         const doc = new PDFDocument({
             size: "A3",
             layout: "landscape",
             margin: PAGE_MARGIN,
             info: {
-                Title: `Aerva Report - ${deviceMac}`,
+                Title: `Aerva Report - ${deviceMac || "All devices"}`,
                 Subject: `Device readings for ${label}`
             }
         });
@@ -69,7 +69,7 @@ function drawReportHeading(doc, deviceMac, range) {
         .text("AERVA Device Report", { align: "center" });
     doc.moveDown(0.25);
     doc.fillColor("#334155").font("Helvetica").fontSize(9)
-        .text(`Device MAC: ${deviceMac}    Range: ${range}`, { align: "center" });
+        .text(`${deviceMac ? `Device MAC: ${deviceMac}` : "All devices"}    Range: ${range}`, { align: "center" });
 }
 
 function calculateColumnWidths(doc, columns) {

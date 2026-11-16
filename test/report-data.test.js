@@ -42,10 +42,30 @@ test("reports contain at most one reading per fixed 30-second interval", async (
 
         assert.match(
             captured.sql,
-            /PARTITION BY FLOOR\(EXTRACT\(EPOCH FROM report_device_time\) \/ 30\)/
+            /PARTITION BY device_mac, FLOOR\(EXTRACT\(EPOCH FROM report_device_time\) \/ 30\)/
         );
         assert.match(captured.sql, /WHERE report_sample_rank = 1/);
         assert.match(captured.sql, /ORDER BY report_device_time ASC, received_at ASC, id ASC/);
+    } finally {
+        pool.query = originalQuery;
+    }
+});
+
+test("all-device reports stay scoped to the signed-in tenant", async () => {
+    const originalQuery = pool.query;
+    let captured;
+    pool.query = async (sql, params) => {
+        captured = { sql: String(sql), params };
+        return { rows: [] };
+    };
+
+    try {
+        await reportData(null, { range: "7d" }, "tenant_test");
+
+        assert.deepEqual(captured.params, [null, "7 days", "tenant_test"]);
+        assert.match(captured.sql, /\$1::text IS NULL/);
+        assert.match(captured.sql, /d\.tenant_id = \$3/);
+        assert.match(captured.sql, /PARTITION BY device_mac,/);
     } finally {
         pool.query = originalQuery;
     }

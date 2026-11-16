@@ -55,7 +55,7 @@ const exportExcel = async (deviceMac, period, tenantId) => {
 
         const reportsDir = path.join(process.cwd(), "reports");
         await fs.mkdir(reportsDir, { recursive: true });
-        const filePath = `./reports/Aerva_Report_${deviceMac}_${periodLabel(period)}.xlsx`;
+        const filePath = `./reports/Aerva_Report_${deviceMac || "all"}_${periodLabel(period)}.xlsx`;
         await webbook.xlsx.writeFile(filePath);
         return filePath;
     } catch (err) {

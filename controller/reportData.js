@@ -85,7 +85,7 @@ const reportData = async (deviceMac, period, tenantId = null) => {
                     END AS report_device_time
                 FROM mqtt_payload mp
                 INNER JOIN devices d ON UPPER(TRIM(d.device_mac)) = UPPER(TRIM(mp.device_mac))
-                WHERE UPPER(TRIM(mp.device_mac)) = UPPER(TRIM($1))
+                WHERE ($1::text IS NULL OR UPPER(TRIM(mp.device_mac)) = UPPER(TRIM($1)))
                   AND d.tenant_id = $3
             ), filtered_report_rows AS (`;
 
@@ -93,7 +93,7 @@ const reportData = async (deviceMac, period, tenantId = null) => {
                 SELECT
                     filtered_report_rows.*,
                     ROW_NUMBER() OVER (
-                        PARTITION BY FLOOR(EXTRACT(EPOCH FROM report_device_time) / 30)
+                        PARTITION BY device_mac, FLOOR(EXTRACT(EPOCH FROM report_device_time) / 30)
                         ORDER BY report_device_time ASC, received_at ASC, id ASC
                     ) AS report_sample_rank
                 FROM filtered_report_rows

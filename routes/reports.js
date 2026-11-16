@@ -13,10 +13,11 @@ router.get("/excel", async (req, res) => {
 
         if (!device_mac) return res.status(400).json({ error: "Device MAC is required" });
         const period = parseReportPeriod(req.query);
+        const reportDevice = parseReportDevice(device_mac);
 
-        const data = await exportExcel(device_mac, period, req.user.tenantId);
+        const data = await exportExcel(reportDevice, period, req.user.tenantId);
 
-        res.download(data, `report_${device_mac}_${period.label}.xlsx`, (err) => {
+        res.download(data, `report_${reportDevice || "all"}_${period.label}.xlsx`, (err) => {
             if (err) sendReportError(res, err, "Error sending Excel report:");
         });
     } catch (err) {
@@ -30,16 +31,21 @@ router.get("/pdf", async (req, res) => {
 
         if (!device_mac) return res.status(400).json({ error: "Device MAC is required" });
         const period = parseReportPeriod(req.query);
+        const reportDevice = parseReportDevice(device_mac);
 
-        const data = await exportPDF(device_mac, period, req.user.tenantId);
+        const data = await exportPDF(reportDevice, period, req.user.tenantId);
 
-        res.download(data, `report_${device_mac}_${period.label}.pdf`, (err) => {
+        res.download(data, `report_${reportDevice || "all"}_${period.label}.pdf`, (err) => {
             if (err) sendReportError(res, err, "Error sending PDF report:");
         });
     } catch (err) {
         sendReportError(res, err, "Error generating PDF report:");
     }
 });
+
+function parseReportDevice(value) {
+    return String(value).trim().toLowerCase() === "all" ? null : String(value).trim();
+}
 
 function parseReportPeriod({ range, from, to }) {
     if (from || to) {
