@@ -11,14 +11,22 @@ const {
     deleteDeviceMetadata
 } = require("../controller/devices.js")
 const mqttSubscriptionEvents = require("../services/mqttSubscriptionEvents");
-const { emitTenantConfigChanged } = require("../services/socket_service");
+const { emitTenantConfigChanged, getActiveTenantUserCount } = require("../services/socket_service");
 
 router.use(requireAuth);
 
 router.get("/", async (req, res) => {
     try {
-        const devices = await listDeviceMetadata(req.user.tenantId);
-        res.json({ devices });
+        const [devices, loggedInUsers] = await Promise.all([
+            listDeviceMetadata(req.user.tenantId),
+            getActiveTenantUserCount(req.user.tenantId)
+        ]);
+        res.json({
+            devices: devices.map(device => ({
+                ...device,
+                loggedInUsers
+            }))
+        });
     } catch (err) {
         console.error("Error retrieving devices metadata:", err);
         res.status(500).json({ error: "Internal Server Error" });

@@ -25,6 +25,20 @@ async function tenantOwnsDevice(tenantId, deviceMac) {
     return result.rowCount > 0;
 }
 
+function countDistinctSocketUsers(sockets) {
+    return new Set(
+        Array.from(sockets || [])
+            .map(socket => String(socket?.user?.id || "").trim())
+            .filter(Boolean)
+    ).size;
+}
+
+async function getActiveTenantUserCount(tenantId) {
+    if (!io || !tenantId) return 0;
+    const sockets = await io.in(`tenant:${tenantId}`).fetchSockets();
+    return countDistinctSocketUsers(sockets);
+}
+
 const ioConnection = (server) => {
     io = new Server(server, {
         cors: {
@@ -56,6 +70,7 @@ const ioConnection = (server) => {
     io.on("connection", (socket) => {
         console.log("Client connected:", socket.id);
         socket.join(`tenant:${socket.user.tenantId}`);
+        emitTenantConfigChanged(socket.user.tenantId, "devices", "access-changed");
 
         // Subscribe to device updates
         // Client sends: { deviceMac: "EC64C96EDA3C" }
@@ -98,6 +113,7 @@ const ioConnection = (server) => {
 
         socket.on("disconnect", () => {
             console.log("Client disconnected:", socket.id);
+            emitTenantConfigChanged(socket.user.tenantId, "devices", "access-changed");
         });
 
         socket.on("error", (error) => {
@@ -152,4 +168,13 @@ const emitTenantConfigChanged = (tenantId, resource, action) => {
     });
 };
 
-module.exports = { ioConnection, getIO, emitDeviceUpdate, emitDashboardUpdate, emitAlertEvent, emitTenantConfigChanged };
+module.exports = {
+    ioConnection,
+    getIO,
+    getActiveTenantUserCount,
+    countDistinctSocketUsers,
+    emitDeviceUpdate,
+    emitDashboardUpdate,
+    emitAlertEvent,
+    emitTenantConfigChanged
+};
