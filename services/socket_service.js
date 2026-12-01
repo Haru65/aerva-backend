@@ -8,18 +8,24 @@ function normalizeDeviceMac(deviceMac) {
     return String(deviceMac || "").trim().toUpperCase();
 }
 
-async function getDeviceTenantId(deviceMac) {
+async function getDeviceTenantIds(deviceMac) {
     const result = await pool.query(
-        "SELECT tenant_id FROM devices WHERE UPPER(TRIM(device_mac)) = $1 LIMIT 1",
+        "SELECT tenant_id, shared_tenant_ids FROM devices WHERE UPPER(TRIM(device_mac)) = $1 LIMIT 1",
         [normalizeDeviceMac(deviceMac)]
     );
-    return result.rows[0]?.tenant_id || null;
+    const device = result.rows[0];
+    if (!device) return [];
+    return [device.tenant_id, ...(device.shared_tenant_ids || [])].filter(Boolean);
 }
 
 async function tenantOwnsDevice(tenantId, deviceMac) {
     if (!tenantId || !deviceMac) return false;
     const result = await pool.query(
-        "SELECT 1 FROM devices WHERE tenant_id = $1 AND UPPER(TRIM(device_mac)) = $2 LIMIT 1",
+        `SELECT 1
+         FROM devices
+         WHERE (tenant_id = $1 OR $1 = ANY(shared_tenant_ids))
+           AND UPPER(TRIM(device_mac)) = $2
+         LIMIT 1`,
         [tenantId, normalizeDeviceMac(deviceMac)]
     );
     return result.rowCount > 0;
@@ -37,6 +43,15 @@ async function getActiveTenantUserCount(tenantId) {
     if (!io || !tenantId) return 0;
     const sockets = await io.in(`tenant:${tenantId}`).fetchSockets();
     return countDistinctSocketUsers(sockets);
+}
+
+async function getActiveDeviceUserCount(deviceMac) {
+    if (!io || !deviceMac) return 0;
+    const tenantIds = await getDeviceTenantIds(deviceMac);
+    const tenantSockets = await Promise.all(
+        tenantIds.map(tenantId => io.in(`tenant:${tenantId}`).fetchSockets())
+    );
+    return countDistinctSocketUsers(tenantSockets.flat());
 }
 
 const ioConnection = (server) => {
@@ -136,20 +151,21 @@ const getIO = () => {
 const emitDeviceUpdate = async (deviceMac, data) => {
     if (!io) return;
     const normalizedMac = normalizeDeviceMac(deviceMac);
-    const tenantId = await getDeviceTenantId(normalizedMac);
-    if (!tenantId) return;
-
-    const room = `tenant:${tenantId}:device:${normalizedMac}`;
-    io.to(room).emit(`/devices/${deviceMac}`, data);
-    io.to(`tenant:${tenantId}:all-devices`).emit("/devices/all", { deviceMac: normalizedMac, data });
+    const tenantIds = await getDeviceTenantIds(normalizedMac);
+    for (const tenantId of tenantIds) {
+        const room = `tenant:${tenantId}:device:${normalizedMac}`;
+        io.to(room).emit(`/devices/${deviceMac}`, data);
+        io.to(`tenant:${tenantId}:all-devices`).emit("/devices/all", { deviceMac: normalizedMac, data });
+    }
 };
 
 // Emit dashboard update (primary device)
 const emitDashboardUpdate = async (data) => {
     if (!io) return;
-    const tenantId = await getDeviceTenantId(data?.device_mac);
-    if (!tenantId) return;
-    io.to(`tenant:${tenantId}`).emit("/api/dashboard/", data);
+    const tenantIds = await getDeviceTenantIds(data?.device_mac);
+    for (const tenantId of tenantIds) {
+        io.to(`tenant:${tenantId}`).emit("/api/dashboard/", data);
+    }
 };
 
 const emitAlertEvent = (data) => {
@@ -168,13 +184,20 @@ const emitTenantConfigChanged = (tenantId, resource, action) => {
     });
 };
 
+const emitDeviceConfigChanged = async (deviceMac, resource, action) => {
+    const tenantIds = await getDeviceTenantIds(deviceMac);
+    tenantIds.forEach(tenantId => emitTenantConfigChanged(tenantId, resource, action));
+};
+
 module.exports = {
     ioConnection,
     getIO,
     getActiveTenantUserCount,
+    getActiveDeviceUserCount,
     countDistinctSocketUsers,
     emitDeviceUpdate,
     emitDashboardUpdate,
     emitAlertEvent,
-    emitTenantConfigChanged
+    emitTenantConfigChanged,
+    emitDeviceConfigChanged
 };

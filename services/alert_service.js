@@ -77,12 +77,15 @@ async function evaluateAlertRulesForReading(readingRow) {
     const readingTime = readingRow.received_at || new Date();
     const device = await getDevice(deviceMac);
     if (!device?.tenant_id) return [];
-    const rules = await listEnabledAlertRules(deviceMac, device.tenant_id);
+    const tenantIds = [device.tenant_id, ...(device.shared_tenant_ids || [])].filter(Boolean);
     const results = [];
 
-    for (const rule of rules) {
-        const result = await evaluateRuleForReading(rule, readingRow, device, readingTime);
-        if (result) results.push(result);
+    for (const tenantId of tenantIds) {
+        const rules = await listEnabledAlertRules(deviceMac, tenantId);
+        for (const rule of rules) {
+            const result = await evaluateRuleForReading(rule, readingRow, device, readingTime);
+            if (result) results.push(result);
+        }
     }
 
     return results;
@@ -430,7 +433,7 @@ async function listEnabledAlertRules(deviceMac, tenantId) {
 
 async function getDevice(deviceMac) {
     const result = await pool.query(`
-        SELECT device_mac, tenant_id, name, room, serial_number
+        SELECT device_mac, tenant_id, shared_tenant_ids, name, room, serial_number
         FROM devices
         WHERE UPPER(TRIM(device_mac)) = $1
         LIMIT 1

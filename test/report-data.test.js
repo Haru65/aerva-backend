@@ -64,7 +64,7 @@ test("all-device reports stay scoped to the signed-in tenant", async () => {
 
         assert.deepEqual(captured.params, [null, "7 days", "tenant_test"]);
         assert.match(captured.sql, /\$1::text IS NULL/);
-        assert.match(captured.sql, /d\.tenant_id = \$3/);
+        assert.match(captured.sql, /d\.tenant_id = \$3 OR \$3 = ANY\(d\.shared_tenant_ids\)/);
         assert.match(captured.sql, /PARTITION BY device_mac,/);
     } finally {
         pool.query = originalQuery;

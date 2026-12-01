@@ -11,20 +11,18 @@ const {
     deleteDeviceMetadata
 } = require("../controller/devices.js")
 const mqttSubscriptionEvents = require("../services/mqttSubscriptionEvents");
-const { emitTenantConfigChanged, getActiveTenantUserCount } = require("../services/socket_service");
+const { emitDeviceConfigChanged, getActiveDeviceUserCount } = require("../services/socket_service");
 
 router.use(requireAuth);
 
 router.get("/", async (req, res) => {
     try {
-        const [devices, loggedInUsers] = await Promise.all([
-            listDeviceMetadata(req.user.tenantId),
-            getActiveTenantUserCount(req.user.tenantId)
-        ]);
+        const devices = await listDeviceMetadata(req.user.tenantId);
+        const userCounts = await Promise.all(devices.map(device => getActiveDeviceUserCount(device.mac)));
         res.json({
-            devices: devices.map(device => ({
+            devices: devices.map((device, index) => ({
                 ...device,
-                loggedInUsers
+                loggedInUsers: userCounts[index]
             }))
         });
     } catch (err) {
@@ -37,13 +35,13 @@ router.post("/", async (req, res) => {
     try {
         const device = await upsertDeviceMetadata(req.body || {}, req.user.tenantId);
         mqttSubscriptionEvents.emit("devices:changed");
-        emitTenantConfigChanged(req.user.tenantId, "devices", "created");
+        await emitDeviceConfigChanged(device.mac, "devices", "created");
         res.status(201).json(device);
     } catch (err) {
         console.error("Error saving device metadata:", err);
         const status = err.message === "device_mac is required" || err.message === "tenant_id is required"
             ? 400
-            : err.message === "device already claimed"
+            : err.message === "device user limit reached"
                 ? 409
                 : err.message === "device is not registered" || err.message === "device is not active"
                     ? 403
@@ -56,7 +54,7 @@ router.patch("/:deviceMac/pin", async (req, res) => {
     try {
         const device = await pinDeviceMetadata(req.params.deviceMac, req.user.tenantId);
         mqttSubscriptionEvents.emit("devices:changed");
-        emitTenantConfigChanged(req.user.tenantId, "devices", "pinned");
+        await emitDeviceConfigChanged(device.mac, "devices", "pinned");
         res.json(device);
     } catch (err) {
         console.error("Error pinning device:", err);
@@ -74,7 +72,7 @@ router.patch("/:deviceMac", async (req, res) => {
         const { deviceMac } = req.params;
         const device = await updateDeviceMetadata(deviceMac, req.body || {}, req.user.tenantId);
         mqttSubscriptionEvents.emit("devices:changed");
-        emitTenantConfigChanged(req.user.tenantId, "devices", "updated");
+        await emitDeviceConfigChanged(device.mac, "devices", "updated");
         res.json(device);
     } catch (err) {
         console.error("Error updating device metadata:", err);
@@ -95,7 +93,7 @@ router.delete("/:deviceMac", async (req, res) => {
             return res.status(404).json({ error: "Device not found" });
         }
         mqttSubscriptionEvents.emit("devices:changed");
-        emitTenantConfigChanged(req.user.tenantId, "devices", "deleted");
+        await emitDeviceConfigChanged(deviceMac, "devices", "deleted");
         res.status(204).send();
     } catch (err) {
         console.error("Error deleting device metadata:", err);

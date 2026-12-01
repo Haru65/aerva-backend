@@ -86,7 +86,7 @@ const reportData = async (deviceMac, period, tenantId = null) => {
                 FROM mqtt_payload mp
                 INNER JOIN devices d ON UPPER(TRIM(d.device_mac)) = UPPER(TRIM(mp.device_mac))
                 WHERE ($1::text IS NULL OR UPPER(TRIM(mp.device_mac)) = UPPER(TRIM($1)))
-                  AND d.tenant_id = $3
+                  AND (d.tenant_id = $3 OR $3 = ANY(d.shared_tenant_ids))
             ), filtered_report_rows AS (`;
 
         const sampledRowsQuery = `), ranked_report_rows AS (

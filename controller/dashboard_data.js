@@ -10,7 +10,7 @@ const retrivelLatestData = async (deviceMac = null, tenantId = null) => {
         `SELECT mp.*
          FROM mqtt_payload mp
          INNER JOIN devices d ON UPPER(TRIM(d.device_mac)) = UPPER(TRIM(mp.device_mac))
-         WHERE d.tenant_id = $1
+         WHERE (d.tenant_id = $1 OR $1 = ANY(d.shared_tenant_ids))
            ${deviceMac ? "AND UPPER(TRIM(mp.device_mac)) = $2" : ""}
          ORDER BY mp.received_at DESC
          LIMIT 1`,
@@ -103,7 +103,7 @@ const graphDataRetrieval = async ({ deviceMac, metric, range, tenantId = null })
                 FROM mqtt_payload
                 INNER JOIN devices d ON UPPER(TRIM(d.device_mac)) = UPPER(TRIM(mqtt_payload.device_mac))
                 WHERE UPPER(TRIM(mqtt_payload.device_mac)) = UPPER(TRIM($1))
-                  AND d.tenant_id = $3
+                  AND (d.tenant_id = $3 OR $3 = ANY(d.shared_tenant_ids))
             )
             SELECT
                 graph_time AS time,

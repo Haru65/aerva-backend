@@ -90,6 +90,7 @@ const listDeviceMetadata = async (tenantId) => {
         SELECT
             d.device_mac,
             d.tenant_id,
+            d.shared_tenant_ids,
             d.name,
             d.room,
             d.serial_number,
@@ -105,7 +106,7 @@ const listDeviceMetadata = async (tenantId) => {
             latest_payload.device_time
         FROM devices d
         LEFT JOIN latest_payload ON latest_payload.device_mac = UPPER(TRIM(d.device_mac))
-        WHERE d.tenant_id = $1
+        WHERE d.tenant_id = $1 OR $1 = ANY(d.shared_tenant_ids)
         ORDER BY d.created_at ASC, d.name ASC
     `, [tenantId]);
 
@@ -123,12 +124,44 @@ const upsertDeviceMetadata = async ({ device_mac, name, room, sn, serial_number,
     const registeredDevice = await assertRegisteredActiveDevice(deviceMac);
 
     const existing = await pool.query(
-        "SELECT tenant_id FROM devices WHERE device_mac = $1",
+        "SELECT * FROM devices WHERE device_mac = $1",
         [deviceMac]
     );
-    const existingTenantId = existing.rows[0]?.tenant_id || null;
+    const existingDevice = existing.rows[0] || null;
+    const existingTenantId = existingDevice?.tenant_id || null;
     if (existingTenantId && existingTenantId !== tenantId) {
-        throw new Error("device already claimed");
+        const shared = await pool.query(`
+            UPDATE devices
+            SET
+                shared_tenant_ids = array_append(shared_tenant_ids, $2),
+                updated_at = NOW()
+            WHERE device_mac = $1
+              AND NOT ($2 = ANY(shared_tenant_ids))
+              AND cardinality(shared_tenant_ids) < 2
+            RETURNING
+                device_mac,
+                tenant_id,
+                name,
+                room,
+                serial_number,
+                spark,
+                metadata,
+                is_pinned,
+                NULL::numeric AS aqi,
+                NULL::timestamp AS last_seen,
+                NULL::varchar AS device_time
+        `, [deviceMac, tenantId]);
+
+        if (shared.rowCount > 0) return rowToDevice(shared.rows[0]);
+        if ((existingDevice.shared_tenant_ids || []).includes(tenantId)) {
+            return rowToDevice({
+                ...existingDevice,
+                aqi: null,
+                last_seen: null,
+                device_time: null
+            });
+        }
+        throw new Error("device user limit reached");
     }
 
     const result = await pool.query(`
@@ -185,7 +218,7 @@ const updateDeviceMetadata = async (deviceMac, changes, tenantId = null) => {
     }
 
     const current = await pool.query(
-        "SELECT * FROM devices WHERE device_mac = $1 AND tenant_id = $2",
+        "SELECT * FROM devices WHERE device_mac = $1 AND (tenant_id = $2 OR $2 = ANY(shared_tenant_ids))",
         [currentMac, tenantId]
     );
     if (current.rowCount === 0) {
@@ -213,7 +246,7 @@ const updateDeviceMetadata = async (deviceMac, changes, tenantId = null) => {
             metadata = $7::jsonb,
             updated_at = NOW()
         WHERE device_mac = $1
-          AND tenant_id = $2
+          AND (tenant_id = $2 OR $2 = ANY(shared_tenant_ids))
         RETURNING
             device_mac,
             tenant_id,
@@ -255,13 +288,24 @@ const pinDeviceMetadata = async (deviceMac, tenantId = null) => {
     const client = await pool.connect();
     try {
         await client.query("BEGIN");
+        const target = await client.query(`
+            SELECT tenant_id
+            FROM devices
+            WHERE device_mac = $2
+              AND (tenant_id = $1 OR $1 = ANY(shared_tenant_ids))
+            FOR UPDATE
+        `, [tenantId, currentMac]);
+        if (target.rowCount === 0) {
+            throw new Error("device not found");
+        }
+        const ownerTenantId = target.rows[0].tenant_id;
         const tenantDevices = await client.query(`
             SELECT device_mac
             FROM devices
             WHERE tenant_id = $1
             ORDER BY device_mac
             FOR UPDATE
-        `, [tenantId]);
+        `, [ownerTenantId]);
         const ownsTarget = tenantDevices.rows.some(row => normalizeDeviceMac(row.device_mac) === currentMac);
         if (!ownsTarget) {
             throw new Error("device not found");
@@ -276,7 +320,7 @@ const pinDeviceMetadata = async (deviceMac, tenantId = null) => {
             WHERE tenant_id = $1
               AND is_pinned = TRUE
               AND device_mac <> $2
-        `, [tenantId, currentMac]);
+        `, [ownerTenantId, currentMac]);
         await client.query(`
             UPDATE devices
             SET
@@ -284,7 +328,7 @@ const pinDeviceMetadata = async (deviceMac, tenantId = null) => {
                 updated_at = NOW()
             WHERE tenant_id = $1
               AND device_mac = $2
-        `, [tenantId, currentMac]);
+        `, [ownerTenantId, currentMac]);
         await client.query("COMMIT");
     } catch (err) {
         await client.query("ROLLBACK");
@@ -305,6 +349,14 @@ const deleteDeviceMetadata = async (deviceMac, tenantId = null) => {
     if (!tenantId) {
         throw new Error("tenant_id is required");
     }
+
+    const sharedRemoval = await pool.query(`
+        UPDATE devices
+        SET shared_tenant_ids = array_remove(shared_tenant_ids, $2), updated_at = NOW()
+        WHERE device_mac = $1 AND $2 = ANY(shared_tenant_ids)
+        RETURNING device_mac
+    `, [currentMac, tenantId]);
+    if (sharedRemoval.rowCount > 0) return true;
 
     const result = await pool.query(
         "DELETE FROM devices WHERE device_mac = $1 AND tenant_id = $2 RETURNING device_mac",
@@ -460,7 +512,7 @@ const liveAggregateData = async (device_mac,metric,range, tenantId = null) => {
                 FROM mqtt_payload mp
                 INNER JOIN devices d ON UPPER(TRIM(d.device_mac)) = UPPER(TRIM(mp.device_mac))
                 WHERE UPPER(TRIM(mp.device_mac)) = UPPER(TRIM($1))
-                  AND d.tenant_id = $3
+                  AND (d.tenant_id = $3 OR $3 = ANY(d.shared_tenant_ids))
                 ORDER BY mp.received_at DESC
                 LIMIT 1
                 ),
@@ -471,7 +523,7 @@ const liveAggregateData = async (device_mac,metric,range, tenantId = null) => {
                 FROM mqtt_payload mp
                 INNER JOIN devices d ON UPPER(TRIM(d.device_mac)) = UPPER(TRIM(mp.device_mac))
                 WHERE UPPER(TRIM(mp.device_mac)) = UPPER(TRIM($1))
-                  AND d.tenant_id = $3
+                  AND (d.tenant_id = $3 OR $3 = ANY(d.shared_tenant_ids))
                   AND mp.received_at  >= NOW() - $2 ::interval     
 
             )

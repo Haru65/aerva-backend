@@ -7,6 +7,9 @@ test("pinDeviceMetadata switches the tenant pin in one transaction", async () =>
     const client = {
         async query(sql, params) {
             transactionQueries.push({ sql: String(sql), params });
+            if (String(sql).includes("SELECT tenant_id")) {
+                return { rowCount: 1, rows: [{ tenant_id: "tenant-1" }] };
+            }
             if (String(sql).includes("SELECT device_mac")) {
                 return { rowCount: 1, rows: [{ device_mac: "NEWDEVICE" }] };
             }
@@ -54,12 +57,14 @@ test("pinDeviceMetadata switches the tenant pin in one transaction", async () =>
     assert.equal(pinned.is_pinned, true);
     assert.equal(released, true);
     assert.match(transactionQueries[0].sql, /BEGIN/);
-    assert.match(transactionQueries[2].sql, /SET is_pinned = FALSE/);
-    assert.match(transactionQueries[2].sql, /is_pinned = TRUE/);
-    assert.match(transactionQueries[2].sql, /device_mac <> \$2/);
-    assert.deepEqual(transactionQueries[2].params, ["tenant-1", "NEWDEVICE"]);
+    assert.match(transactionQueries[1].sql, /tenant_id = \$1 OR \$1 = ANY\(shared_tenant_ids\)/);
+    assert.deepEqual(transactionQueries[1].params, ["tenant-1", "NEWDEVICE"]);
+    assert.match(transactionQueries[3].sql, /SET is_pinned = FALSE/);
     assert.match(transactionQueries[3].sql, /is_pinned = TRUE/);
-    assert.match(transactionQueries[3].sql, /device_mac = \$2/);
+    assert.match(transactionQueries[3].sql, /device_mac <> \$2/);
     assert.deepEqual(transactionQueries[3].params, ["tenant-1", "NEWDEVICE"]);
-    assert.match(transactionQueries[4].sql, /COMMIT/);
+    assert.match(transactionQueries[4].sql, /is_pinned = TRUE/);
+    assert.match(transactionQueries[4].sql, /device_mac = \$2/);
+    assert.deepEqual(transactionQueries[4].params, ["tenant-1", "NEWDEVICE"]);
+    assert.match(transactionQueries[5].sql, /COMMIT/);
 });

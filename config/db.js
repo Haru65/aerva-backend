@@ -113,6 +113,22 @@ async function createSchema() {
     await pool.query(devicesTableQuery);
 
     await pool.query(`ALTER TABLE devices ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(120)`);
+    await pool.query(`ALTER TABLE devices ADD COLUMN IF NOT EXISTS shared_tenant_ids VARCHAR(120)[] NOT NULL DEFAULT '{}'`);
+    await pool.query(`
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_constraint
+                WHERE conname = 'devices_shared_tenant_limit'
+                  AND conrelid = 'devices'::regclass
+            ) THEN
+                ALTER TABLE devices
+                ADD CONSTRAINT devices_shared_tenant_limit
+                CHECK (cardinality(shared_tenant_ids) <= 2);
+            END IF;
+        END $$
+    `);
     await pool.query(`ALTER TABLE devices ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN NOT NULL DEFAULT FALSE`);
     await pool.query(`
         WITH ranked_pins AS (
